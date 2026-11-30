@@ -8,7 +8,7 @@
 // attached per element: re-attaching them per render tore down handlers
 // mid-animation and made clicks look ignored.
 
-import { prefersReducedMotion } from "./dom";
+import { isNearBottom, prefersReducedMotion } from "./dom";
 
 // Webソース展開アニメーションの設定。
 // 所要時間は「開く高さ」に比例させる。固定時間だと、背の高いパネルほど1フレームの
@@ -291,7 +291,24 @@ export function bindAnswerTraceResize(details: HTMLDetailsElement) {
       { duration: ANSWER_TRACE_RESIZE_DURATION_MS, easing: WEB_SEARCH_SOURCES_ANIMATION_EASING },
     );
     activeWebSearchSourceAnimations.set(details, animation);
-    animation.onfinish = () => activeWebSearchSourceAnimations.delete(details);
+
+    // ステップが増えるとチャット一覧が下へ伸び、「思考中」インジケーターが画面外に出る。
+    // ユーザーが最下部付近を見ている間だけ、アニメーション完了後に末尾へ寄せる。
+    // Each new step pushes the thinking indicator out of view. Only when the user
+    // is near the bottom and generation is still ongoing, scroll to the bottom
+    // once the animation settles.
+    const chatMessages = details.closest<HTMLElement>(".chat-messages");
+    const shouldScrollToBottom =
+      chatMessages !== null &&
+      isNearBottom(chatMessages) &&
+      Boolean(chatMessages.querySelector(".thinking-message"));
+
+    animation.onfinish = () => {
+      activeWebSearchSourceAnimations.delete(details);
+      if (shouldScrollToBottom && chatMessages !== null) {
+        chatMessages.scrollTop = chatMessages.scrollHeight;
+      }
+    };
   });
   observer.observe(steps);
   return () => observer.disconnect();

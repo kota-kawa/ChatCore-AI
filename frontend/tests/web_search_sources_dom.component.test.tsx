@@ -1,9 +1,10 @@
 // Web検索の出典と検索経過のDOM表示を検証する。
 // Tests web search sources dom behavior.
 
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  bindAnswerTraceResize,
   bindWebSearchSourcesInteractions,
 } from "../lib/chat_page/web_search_sources_dom";
 
@@ -223,5 +224,109 @@ describe("web search sources height lock", () => {
 
     expect(animations[0].cancel).toHaveBeenCalled();
     expect(list.style.height).toBe("");
+  });
+});
+
+describe("answer trace auto-scroll when a new step appears", () => {
+  let capturedResizeCallback: ((entries: { contentRect: { height: number } }[]) => void) | null = null;
+  let savedResizeObserver: typeof ResizeObserver | undefined;
+
+  beforeEach(() => {
+    capturedResizeCallback = null;
+    savedResizeObserver = global.ResizeObserver;
+    // bindAnswerTraceResize が使う ResizeObserver をスタブに置き換え、コールバックを捕捉する
+    // Replace the ResizeObserver used by bindAnswerTraceResize with a stub to capture its callback
+    global.ResizeObserver = class {
+      constructor(cb: (entries: { contentRect: { height: number } }[]) => void) {
+        capturedResizeCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  });
+
+  afterEach(() => {
+    if (savedResizeObserver !== undefined) {
+      global.ResizeObserver = savedResizeObserver;
+    } else {
+      delete (global as Record<string, unknown>).ResizeObserver;
+    }
+  });
+
+  function mountTraceInChatMessages({ nearBottom = true, hasThinking = true } = {}) {
+    const chatMessages = document.createElement("div");
+    chatMessages.className = "chat-messages";
+
+    // jsdom はレイアウトしないのでスクロール計算に使う値を差し込む
+    // jsdom does not lay out, so inject the values used in the scroll calculation
+    const scrollHeight = 1000;
+    const clientHeight = 600;
+    // isNearBottom: scrollHeight - scrollTop - clientHeight <= STICKY_SCROLL_BOTTOM_THRESHOLD_PX (72)
+    const scrollTopValue = nearBottom ? scrollHeight - clientHeight - 10 : 100;
+    const scrollTopSetter = vi.fn();
+    Object.defineProperty(chatMessages, "scrollHeight", { value: scrollHeight, configurable: true });
+    Object.defineProperty(chatMessages, "clientHeight", { value: clientHeight, configurable: true });
+    Object.defineProperty(chatMessages, "scrollTop", {
+      get: () => scrollTopValue,
+      set: scrollTopSetter,
+      configurable: true,
+    });
+
+    if (hasThinking) {
+      const thinking = document.createElement("div");
+      thinking.className = "thinking-message";
+      chatMessages.appendChild(thinking);
+    }
+
+    const botMessage = document.createElement("div");
+    botMessage.className = "bot-message";
+    botMessage.innerHTML = TRACE_HTML;
+    chatMessages.appendChild(botMessage);
+    document.body.appendChild(chatMessages);
+
+    const list = chatMessages.querySelector<HTMLElement>(".web-search-sources__list");
+    if (list) {
+      Object.defineProperty(list, "scrollHeight", { value: 240, configurable: true });
+      list.getBoundingClientRect = () => ({ height: 240, width: 0 }) as DOMRect;
+    }
+
+    const details = chatMessages.querySelector<HTMLDetailsElement>("details.web-search-sources--trace")!;
+    details.open = true;
+
+    cleanup = bindAnswerTraceResize(details) ?? null;
+
+    return { scrollTopSetter };
+  }
+
+  it("scrolls to the bottom once the animation settles when near the bottom and thinking is visible", () => {
+    const { scrollTopSetter } = mountTraceInChatMessages({ nearBottom: true, hasThinking: true });
+
+    // ステップが高さ 50px 増えた通知を発火する
+    // Fire a notification that the steps list grew by 50 px
+    capturedResizeCallback?.([{ contentRect: { height: 50 } }]);
+    expect(animations).toHaveLength(1);
+
+    animations[0].finish();
+
+    expect(scrollTopSetter).toHaveBeenCalledWith(1000); // scrollHeight
+  });
+
+  it("does not scroll when the user has scrolled away from the bottom", () => {
+    const { scrollTopSetter } = mountTraceInChatMessages({ nearBottom: false, hasThinking: true });
+
+    capturedResizeCallback?.([{ contentRect: { height: 50 } }]);
+    animations[0]?.finish();
+
+    expect(scrollTopSetter).not.toHaveBeenCalled();
+  });
+
+  it("does not scroll when there is no thinking indicator", () => {
+    const { scrollTopSetter } = mountTraceInChatMessages({ nearBottom: true, hasThinking: false });
+
+    capturedResizeCallback?.([{ contentRect: { height: 50 } }]);
+    animations[0]?.finish();
+
+    expect(scrollTopSetter).not.toHaveBeenCalled();
   });
 });
