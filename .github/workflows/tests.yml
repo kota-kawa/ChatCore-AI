@@ -3,19 +3,13 @@
 name: CI Quality
 
 on:
-  push:
-  pull_request:
   workflow_dispatch:
-  schedule:
-    - cron: "0 3 * * *"
 
 permissions:
   contents: read
 
-# グループ名にイベント名を含めるのは、main での手動デプロイ実行が、後から来た push 実行に置き換えられないようにするため
-# （グループごとに待機できる実行は1つだけ）。
-# The event name is part of the group so that a manual deploy run on main is not
-# replaced by a newer pending push run (only one pending run is kept per group).
+# 自動実行の再開後も、main の手動デプロイを別イベントの実行から分離する。
+# Keep manual deploys on main in a separate concurrency group when automatic runs resume.
 concurrency:
   group: ci-quality-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
