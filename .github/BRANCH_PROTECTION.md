@@ -16,9 +16,9 @@ Merging into `main` does not deploy: production deploys are started manually.
 
 ## マージの必須条件 / How merges are gated
 
-自動 CI（push・PR・定期実行）は一時停止中です。必須チェックを揃えるには、PR のブランチで `CI Quality` を手動実行します。再開するときは [`tests.yml`](workflows/tests.yml) の `push`、`pull_request`、`schedule`（`0 3 * * *`）を復元してください。
+自動 CI（push・PR・定期実行）は一時停止中です。停止中も必須チェックは適用されるため、結果が報告されない PR はマージできません。再開するときは [`tests.yml`](workflows/tests.yml) の `push`、`pull_request`、`schedule`（`0 3 * * *`）を復元してください。
 
-Automatic CI on pushes, pull requests, and the daily schedule is temporarily paused. Run `CI Quality` manually on the PR branch to report its required checks. To resume automatic CI, restore `push`, `pull_request`, and `schedule` (`0 3 * * *`) in [`tests.yml`](workflows/tests.yml).
+Automatic CI on pushes, pull requests, and the daily schedule is temporarily paused. Required checks still apply, so a PR without reported results is blocked from merging. To resume automatic CI, restore `push`, `pull_request`, and `schedule` (`0 3 * * *`) in [`tests.yml`](workflows/tests.yml).
 
 mainのブランチ保護は、次の11ジョブの成功をマージ条件にします。
 
