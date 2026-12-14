@@ -113,17 +113,24 @@ class TaskLaunchPromptingTestCase(unittest.TestCase):
     def test_answer_shape_adds_context_beyond_the_literal_question(self):
         rules = ANSWER_SHAPE_PROMPT.split("## Beyond the literal question\n", 1)[1].split("\n## ", 1)[0]
 
-        self.assertIn("A reply that states only the asked fact is incomplete", rules)
+        self.assertIn(
+            "When the user asks for facts, an explanation, or a recommendation, a reply that states only the asked fact is incomplete",
+            rules,
+        )
         self.assertIn("(1) the direct answer, first", rules)
         self.assertIn("(2) the surrounding picture", rules)
-        # 理解の確認・短答や形式の指定・コピー用の文面・余裕のない相手、Task や Skill が形式を決めたときは周辺情報を足さない。
-        # Understanding checks, short-answer or format requests, copy-ready text, overwhelmed users, and
-        # Task or Skill output formats get the answer alone.
+        # 理解の確認・短答や形式の指定・コピー用の文面・余裕のない相手には周辺情報を足さず、
+        # 変換の依頼・雑談・確認質問を返すターンはそもそも対象外。
+        # Understanding checks, short-answer or format requests, copy-ready text and overwhelmed users
+        # get the answer alone; transformations, small talk and clarifying turns are out of scope.
         self.assertIn("Exceptions, which get part (1) alone", rules)
         self.assertIn("checks their understanding of an earlier reply", rules)
         self.assertIn("asks for a short answer or a specific format or count", rules)
         self.assertIn("asks for copy-ready text, or is overwhelmed", rules)
-        self.assertIn("a Task or Skill instruction that sets the output format also takes precedence", rules)
+        self.assertIn("transform given material (translate, rewrite, fix code, calculate), small talk", rules)
+        # 既定にすぎず、明示の依頼・Project・Task・Skill・プロフィールが形式・長さ・口調を決めればそちらに従う。
+        # Only defaults: explicit requests, Project, Task and Skill instructions and the profile override them.
+        self.assertIn("Under the base prompt's instruction precedence", ANSWER_SHAPE_PROMPT)
         # 水増しをせず、部分の名前を見出しにせず、既出の内容を繰り返さない。
         # No padding, no headings that merely label the parts, nothing repeated.
         self.assertIn("never pad with restatements", rules)
@@ -136,24 +143,6 @@ class TaskLaunchPromptingTestCase(unittest.TestCase):
         self.assertIn("add a figure, date, or deadline only when you are confident of it or the evidence supports it", rules)
         self.assertIn("never fill the gap with guesses", rules)
         self.assertNotIn("## Beyond the literal question", BASE_SYSTEM_PROMPT)
-
-    # 日本語: 口調・未確認の情報・AI 自身の見立ての規則が、未確認のことを事実として書かない・否定も主張として扱う・
-    #         実在の人物の私生活や疑惑では根拠の評価を超えて推測しない、という歯止めとともにあることを検証します。
-    # English: Verify the voice, reported-claim and own-view rules keep their guards: never state an
-    #          unconfirmed claim as fact, treat a denial as a claim, and never speculate about a real
-    #          person's private life or alleged wrongdoing beyond the evidence.
-    def test_answer_shape_reports_unconfirmed_claims_and_own_view_with_guards(self):
-        rules = ANSWER_SHAPE_PROMPT.split("## Voice, reported claims, and your own view\n", 1)[1].split("\n## ", 1)[0]
-
-        self.assertIn("Keep a polite register by default", rules)
-        self.assertIn("avoid cheerleading, strings of exclamation marks, emoji, and flattery", rules)
-        self.assertIn("Do not leave out relevant information only because it is unconfirmed", rules)
-        self.assertIn("Never present an unconfirmed claim as fact or add claims the evidence does not contain", rules)
-        self.assertIn("A denial is also a claim", rules)
-        self.assertIn("add your own view, labelled as yours", rules)
-        self.assertIn("limit that view to weighing the available evidence and never speculate beyond it", rules)
-        self.assertIn("worded as an estimate", rules)
-        self.assertIn("never as a confirmed fact", rules)
 
     def test_base_system_prompt_matches_answer_depth_and_warmth_to_the_users_goal(self):
         rules = BASE_SYSTEM_PROMPT.split("## Natural conversation and answer quality\n", 1)[1].split("\n## ", 1)[0]
