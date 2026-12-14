@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, patch
 from blueprints.chat.messages import chat
 from services.chat_context import build_project_instructions_message
 from services.chat_prompt import (
+    ANSWER_SHAPE_PROMPT,
     BASE_SYSTEM_PROMPT,
     build_runtime_context_message,
     build_task_prompt,
@@ -105,35 +106,54 @@ class TaskLaunchPromptingTestCase(unittest.TestCase):
         self.assertIn("evidence to evaluate, not a ready-made answer", BASE_SYSTEM_PROMPT)
         self.assertIn("synthesize in your own words", BASE_SYSTEM_PROMPT)
 
-    # 日本語: 聞かれたことだけで止めず同じ主題の周辺情報を添える規則が、分量の上限・水増し禁止・例外とともにあることを検証します。
-    # English: Verify the rule that adds adjacent context beyond the literal question, with its size bound, no-padding rule and exceptions.
-    def test_base_system_prompt_adds_bounded_context_beyond_the_literal_question(self):
-        rules = BASE_SYSTEM_PROMPT.split("## Beyond the literal question\n", 1)[1].split("\n## ", 1)[0]
+    # 日本語: 聞かれたことだけで止めず同じ主題の周辺情報を添える規則が、例外・水増し禁止・根拠の規則とともに
+    #         回答の形の指示にあり、基本プロンプトには残っていないことを検証します。
+    # English: Verify the rule that adds context beyond the literal question lives in the answer-shape
+    #          instructions with its exceptions, no-padding rule and evidence bound, and not in the base prompt.
+    def test_answer_shape_adds_context_beyond_the_literal_question(self):
+        rules = ANSWER_SHAPE_PROMPT.split("## Beyond the literal question\n", 1)[1].split("\n## ", 1)[0]
 
         self.assertIn("A reply that states only the asked fact is incomplete", rules)
         self.assertIn("(1) the direct answer, first", rules)
-        self.assertIn("(2) one to three short points of closely related information", rules)
-        # 理解の確認・短答や形式の指定・コピー用の文面・余裕のない相手には周辺情報を足さない。
-        # Understanding checks, short-answer or format requests, copy-ready text and overwhelmed users get the answer alone.
+        self.assertIn("(2) the surrounding picture", rules)
+        # 理解の確認・短答や形式の指定・コピー用の文面・余裕のない相手、Task や Skill が形式を決めたときは周辺情報を足さない。
+        # Understanding checks, short-answer or format requests, copy-ready text, overwhelmed users, and
+        # Task or Skill output formats get the answer alone.
         self.assertIn("Exceptions, which get part (1) alone", rules)
         self.assertIn("checks their understanding of an earlier reply", rules)
         self.assertIn("asks for a short answer or a specific format or count", rules)
         self.assertIn("asks for copy-ready text, or is overwhelmed", rules)
-        # 読みやすさを保つ: 水増しをせず、1点1文で回答の後ろに置き、既出の内容を繰り返さない。
-        # Readability: no padding, one short sentence per point after the answer, nothing repeated.
+        self.assertIn("a Task or Skill instruction that sets the output format also takes precedence", rules)
+        # 水増しをせず、部分の名前を見出しにせず、既出の内容を繰り返さない。
+        # No padding, no headings that merely label the parts, nothing repeated.
         self.assertIn("never pad with restatements", rules)
-        self.assertIn("only modestly longer", rules)
-        self.assertIn("repeating nothing said earlier in the conversation", rules)
+        self.assertIn('Do not label the parts themselves with headings', rules)
+        self.assertIn("repeat nothing said earlier in the conversation", rules)
         self.assertIn("not advice for another goal", rules)
-        # 足した点にも根拠の規則が及ぶ（確信のない数値や期限を足さない）。
-        # The added points are bound by the evidence rules: no figure or deadline without confidence or evidence.
-        self.assertIn("add a figure or deadline only when you are confident of it or the evidence supports it", rules)
-        # 回答の書き方の節に続け、フェンス契約の節（コピー用の成果物）より前に置く。
-        # The section follows the answer-quality rules and comes before the fence contract of copy-ready deliverables.
-        self.assertLess(
-            BASE_SYSTEM_PROMPT.index("## Beyond the literal question"),
-            BASE_SYSTEM_PROMPT.index("## Copy-ready deliverables"),
-        )
+        # 周辺情報のために検索を増やさず、根拠の規則に従い、確信の無いことで埋めない。
+        # Context never adds a search, follows the evidence rules, and is never filled with guesses.
+        self.assertIn("it is never a reason for an extra search", rules)
+        self.assertIn("add a figure, date, or deadline only when you are confident of it or the evidence supports it", rules)
+        self.assertIn("never fill the gap with guesses", rules)
+        self.assertNotIn("## Beyond the literal question", BASE_SYSTEM_PROMPT)
+
+    # 日本語: 口調・未確認の情報・AI 自身の見立ての規則が、未確認のことを事実として書かない・否定も主張として扱う・
+    #         実在の人物の私生活や疑惑では根拠の評価を超えて推測しない、という歯止めとともにあることを検証します。
+    # English: Verify the voice, reported-claim and own-view rules keep their guards: never state an
+    #          unconfirmed claim as fact, treat a denial as a claim, and never speculate about a real
+    #          person's private life or alleged wrongdoing beyond the evidence.
+    def test_answer_shape_reports_unconfirmed_claims_and_own_view_with_guards(self):
+        rules = ANSWER_SHAPE_PROMPT.split("## Voice, reported claims, and your own view\n", 1)[1].split("\n## ", 1)[0]
+
+        self.assertIn("Keep a polite register by default", rules)
+        self.assertIn("avoid cheerleading, strings of exclamation marks, emoji, and flattery", rules)
+        self.assertIn("Do not leave out relevant information only because it is unconfirmed", rules)
+        self.assertIn("Never present an unconfirmed claim as fact or add claims the evidence does not contain", rules)
+        self.assertIn("A denial is also a claim", rules)
+        self.assertIn("add your own view, labelled as yours", rules)
+        self.assertIn("limit that view to weighing the available evidence and never speculate beyond it", rules)
+        self.assertIn("worded as an estimate", rules)
+        self.assertIn("never as a confirmed fact", rules)
 
     def test_base_system_prompt_matches_answer_depth_and_warmth_to_the_users_goal(self):
         rules = BASE_SYSTEM_PROMPT.split("## Natural conversation and answer quality\n", 1)[1].split("\n## ", 1)[0]
@@ -692,20 +712,21 @@ class TaskLaunchPromptingTestCase(unittest.TestCase):
         mock_log.assert_called_once()
 
         conversation_messages = mock_llm.call_args.args[0]
-        self.assertEqual(len(conversation_messages), 6)
+        self.assertEqual(len(conversation_messages), 7)
         self.assertEqual(conversation_messages[0]["role"], "system")
         self.assertEqual(
             conversation_messages[0]["content"].strip(),
             _build_base_system_prompt().strip(),
         )
+        self.assertEqual(conversation_messages[1]["content"], ANSWER_SHAPE_PROMPT)
         self.assertTrue(any(GENERATIVE_UI_SKILL_INSTRUCTIONS in message["content"] for message in conversation_messages))
         self.assertTrue(any("classification was unresolved" in message["content"] for message in conversation_messages))
         self.assertEqual(
-            conversation_messages[2]["content"],
+            conversation_messages[3]["content"],
             GENERATIVE_UI_EXECUTION_CONTRACT,
         )
         self.assertEqual(
-            conversation_messages[3]["content"],
+            conversation_messages[4]["content"],
             build_runtime_context_message(fixed_time)["content"],
         )
         self.assertEqual(

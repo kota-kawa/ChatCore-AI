@@ -13,7 +13,11 @@ import re
 from typing import Any
 
 from services.chat_images import IMAGE_INPUTS_KEY, estimate_image_input_tokens
-from services.chat_prompt import build_runtime_context_message, insert_before_latest_user_message
+from services.chat_prompt import (
+    build_answer_shape_message,
+    build_runtime_context_message,
+    insert_before_latest_user_message,
+)
 from services.message_parts_display import strip_web_search_sources_html
 from services.user_skills import (
     GENERATIVE_UI_EXECUTION_CONTRACT,
@@ -551,10 +555,11 @@ def build_context_messages(
         mandatory_messages.append(
             {"role": "system", "content": GENERATIVE_UI_EXECUTION_CONTRACT}
         )
+    answer_shape_message = build_answer_shape_message()
     runtime_context_message = build_runtime_context_message()
     mandatory_tokens = sum(
         estimate_token_count(str(message.get("content", "")))
-        for message in [*mandatory_messages, runtime_context_message]
+        for message in [*mandatory_messages, answer_shape_message, runtime_context_message]
     )
     # 任意の system 文脈より先に、直近履歴の枠を確保する。プロジェクトやタスクの指示が長くても
     # 過去のターンが残るようにするため。
@@ -636,7 +641,7 @@ def build_context_messages(
     # Calculate tokens used by system messages to determine the remaining budget for recent history
     reserved_tokens = sum(
         estimate_token_count(str(message.get("content", "")))
-        for message in [*messages, *dynamic_messages, runtime_context_message]
+        for message in [*messages, *dynamic_messages, answer_shape_message, runtime_context_message]
     )
     remaining_tokens = min(CONTEXT_TOKEN_BUDGET - reserved_tokens, reserved_history_tokens)
     if remaining_tokens < 0:
@@ -645,6 +650,12 @@ def build_context_messages(
     # 予算内で直近のメッセージを追加する
     # Extend the messages with recent items within the calculated budget
     messages.extend(select_recent_messages(recent_messages, remaining_tokens))
+    # 回答の形の指示は固定の文面だが、先頭に置くとモデルが従わなかったため履歴の後ろへ置く。
+    # Skill・生成 UI など出力形式を決めうる指示のほうを最新の発話に近づけるため、それらより前に入れる。
+    # The answer-shape text is fixed, but models ignored it at the head, so it follows the history.
+    # It goes before the Skill and generative-UI blocks so instructions that set the output format sit
+    # closer to the latest message.
+    messages = insert_before_latest_user_message(messages, answer_shape_message)
     for dynamic_message in dynamic_messages:
         messages = insert_before_latest_user_message(messages, dynamic_message)
     # 現在時刻は毎回変わるため、キャッシュされる履歴の後ろ（最新の発話の直前）に置く。
