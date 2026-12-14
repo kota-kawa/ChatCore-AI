@@ -13,6 +13,7 @@ from services.chat_context import (
     select_recent_messages,
     trim_text_to_token_budget,
 )
+from services.chat_prompt import ANSWER_SHAPE_PROMPT
 from services.chat_prompt import build_base_system_prompt as _build_base_system_prompt
 from services.user_skills import GENERATIVE_UI_EXECUTION_CONTRACT
 from tests.helpers.answer_trace_fixtures import load_legacy_answer_trace_html
@@ -140,12 +141,14 @@ class ChatContextAndStateTestCase(unittest.TestCase):
             generative_ui_enabled=False,
         )
 
-        # 生成UIの契約は入らず、実行時文脈（現在時刻）だけが最新の発話の直前に入る。
-        # No UI contract; only the runtime context (current time) sits before the latest message.
-        self.assertEqual(len(context_messages), 3)
+        # 生成UIの契約は入らず、回答の形の指示と実行時文脈（現在時刻）だけが最新の発話の直前に入る。
+        # No UI contract; only the answer-shape instructions and the runtime context (current time)
+        # sit before the latest message.
+        self.assertEqual(len(context_messages), 4)
         self.assertEqual(context_messages[0]["content"], "base")
-        self.assertTrue(context_messages[1]["content"].startswith("<runtime_context>"))
-        self.assertEqual(context_messages[2]["content"], "question")
+        self.assertEqual(context_messages[1]["content"], ANSWER_SHAPE_PROMPT)
+        self.assertTrue(context_messages[2]["content"].startswith("<runtime_context>"))
+        self.assertEqual(context_messages[3]["content"], "question")
 
     def test_selected_skills_and_ui_contract_follow_cached_history(self):
         kwargs = {
@@ -163,8 +166,9 @@ class ChatContextAndStateTestCase(unittest.TestCase):
         history_end = contents.index("previous answer") + 1
         self.assertEqual(selected[:history_end], omitted[:history_end])
         self.assertEqual(
-            contents[history_end:history_end + 3],
+            contents[history_end:history_end + 4],
             [
+                ANSWER_SHAPE_PROMPT,
                 "selected skill",
                 next(content for content in contents if "preserve the chosen option" in content),
                 GENERATIVE_UI_EXECUTION_CONTRACT,
@@ -192,9 +196,10 @@ class ChatContextAndStateTestCase(unittest.TestCase):
 
         contents = [message["content"] for message in context_messages]
         self.assertEqual(contents[:4], ["base", "profile", "earlier question", "earlier answer"])
-        self.assertIn("preserve the chosen option", contents[4])
-        self.assertTrue(contents[5].startswith("<runtime_context>"))
-        self.assertEqual(contents[6], "latest question")
+        self.assertEqual(contents[4], ANSWER_SHAPE_PROMPT)
+        self.assertIn("preserve the chosen option", contents[5])
+        self.assertTrue(contents[6].startswith("<runtime_context>"))
+        self.assertEqual(contents[7], "latest question")
 
     def test_follow_up_constraints_are_added_only_when_prior_user_turns_exist(self):
         follow_up = build_context_messages(
